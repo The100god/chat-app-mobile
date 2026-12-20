@@ -1,5 +1,6 @@
 import { getToken, removeToken, setToken } from './authStorage';
 import { getApiUrl } from './apiUrl';
+import { getClientTelemetryHeaders } from './clientTelemetry';
 
 interface ApiFetchOptions extends RequestInit {
   retry?: boolean;
@@ -7,10 +8,12 @@ interface ApiFetchOptions extends RequestInit {
 
 export async function refreshAccessToken(): Promise<string | null> {
   try {
+    const telemetry = await getClientTelemetryHeaders();
     const res = await fetch(`${getApiUrl()}/api/auth/refresh-token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...telemetry,
       },
     });
 
@@ -33,9 +36,11 @@ export async function apiFetch(
   options: ApiFetchOptions = {}
 ): Promise<Response> {
   const token = await getToken();
+  const telemetry = await getClientTelemetryHeaders();
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...telemetry,
     ...(options.headers as Record<string, string>),
   };
 
@@ -50,7 +55,6 @@ export async function apiFetch(
       headers,
     });
   } catch (err: any) {
-    // If it's a network request failure (transient Wi-Fi/socket drop) and we haven't retried yet, retry once after 500ms
     if (!options.retry) {
       if (__DEV__) {
         console.warn(`[apiFetch] Network request to ${url} failed, retrying in 500ms...`, err?.message);
@@ -63,10 +67,15 @@ export async function apiFetch(
 
   if (res.ok) return res;
 
-  let data: { code?: string } | null = null;
+  let data: { code?: string; message?: string } | null = null;
   try {
     data = await res.clone().json();
   } catch {}
+
+  if (data?.code === 'ACCOUNT_SUSPENDED') {
+    await removeToken();
+    throw new Error(data.message || 'Your account has been suspended by an administrator.');
+  }
 
   // Token expired retry
   if (data?.code === 'TOKEN_EXPIRED' && !options.retry) {

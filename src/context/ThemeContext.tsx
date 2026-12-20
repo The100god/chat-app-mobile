@@ -111,15 +111,27 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [mode, setModeState] = useState<ThemeMode>('dark');
   const { config } = useSystemConfig();
 
+  const [hasSavedPreference, setHasSavedPreference] = useState(false);
+
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY).then((saved) => {
       if (saved && (saved === 'light' || saved === 'dark' || saved === 'aurora')) {
+        setHasSavedPreference(true);
         setModeState(saved as ThemeMode);
       }
     });
   }, []);
 
+  useEffect(() => {
+    if (hasSavedPreference) return;
+    const def = config?.themes?.activeDefault;
+    if (def === 'light' || def === 'dark' || def === 'aurora') {
+      setModeState(def);
+    }
+  }, [hasSavedPreference, config?.themes?.activeDefault]);
+
   const setTheme = (newMode: ThemeMode) => {
+    setHasSavedPreference(true);
     setModeState(newMode);
     AsyncStorage.setItem(STORAGE_KEY, newMode).catch(console.error);
   };

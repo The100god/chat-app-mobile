@@ -1,13 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
+  Pressable,
   StyleSheet,
   ScrollView,
   Image,
   Platform,
+  BackHandler,
+  useWindowDimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { UIConfirmDialog } from '../UIModal';
 import { useTheme } from '../../context/ThemeContext';
 import { useTogetherRoom } from '../../hooks/useTogetherRoom';
@@ -39,6 +43,9 @@ import { MobileMemoryMatchBoard } from './boards/MobileMemoryMatchBoard';
 import { MobileDrawingBoard } from './boards/MobileDrawingBoard';
 import { MobileQuizBoard } from './boards/MobileQuizBoard';
 import { MobileCatchPartnerBoard } from './boards/MobileCatchPartnerBoard';
+import { MobileMatchDrawBoard } from './boards/MobileMatchDrawBoard';
+import { GAME_RULES } from './gameRules';
+import { BookOpen, Pause } from 'lucide-react-native';
 import { MobileActivityBoard } from './boards/MobileActivityBoard';
 import { MobileWatchBoard } from './boards/MobileWatchBoard';
 import { MobileListenBoard } from './boards/MobileListenBoard';
@@ -71,9 +78,66 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
   const [groupUnreadTotal] = useAtom(groupUnreadTotalAtom);
   const totalUnread = unreadCount + groupUnreadTotal;
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
 
   const { room, isHost, leaveRoom, closeRoom, switchGame, emit } = useTogetherRoom();
   const [isChangingGame, setIsChangingGame] = useState(false);
+  const [showRulesModal, setShowRulesModal] = useState(false);
+  const switchingGameBy = (room?.state as any)?.switchingGameBy as string | null | undefined;
+  const isPartnerSwitching = Boolean(
+    (room?.state as any)?.isSwitchingGame &&
+      switchingGameBy &&
+      userId &&
+      String(switchingGameBy) !== String(userId)
+  );
+  const updateChangingGame = (next: boolean) => {
+    setIsChangingGame(next);
+    if (room) {
+      emit('together:switchingGame', { roomId: room.roomId, isSwitching: next });
+    }
+  };
+  useEffect(() => {
+    if (!room?.state || !(room.state as any).isSwitchingGame) {
+      setIsChangingGame(false);
+    }
+  }, [room?.gameId]);
+  const activeRule = room?.gameId ? GAME_RULES[room.gameId] : null;
+  const isRoomPaused = Boolean((room?.state as any)?.isPaused);
+  const pausedBy = (room?.state as any)?.pausedBy as string | null | undefined;
+  const isPausedByMe = Boolean(pausedBy && userId && String(pausedBy) === String(userId));
+  const activeSubState =
+    room?.gameId === 'tictactoe' ? (room?.state as any)?.ticTacToe :
+    room?.gameId === 'connect4' ? (room?.state as any)?.connect4 :
+    room?.gameId === 'memory' ? (room?.state as any)?.memoryMatch :
+    room?.gameId === 'rps' ? (room?.state as any)?.rps :
+    room?.gameId === 'catchpartner' ? (room?.state as any)?.catchPartner :
+    room?.gameId === 'quiz' ? (room?.state as any)?.quiz :
+    room?.gameId === 'match_draw' ? (room?.state as any)?.matchDraw :
+    null;
+  const isGameStarted = Boolean(activeSubState && activeSubState.status && activeSubState.status !== 'waiting' && activeSubState.status !== 'setup');
+
+  const openRules = () => {
+    setShowRulesModal(true);
+    if (isGameStarted && room) {
+      emit('together:pause', { roomId: room.roomId, reason: 'Viewing Rules' });
+    }
+  };
+  const closeRules = () => {
+    setShowRulesModal(false);
+    if (isRoomPaused && isPausedByMe && room) {
+      emit('together:resume', { roomId: room.roomId });
+    }
+  };
+
+  useEffect(() => {
+    if (!showRulesModal) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeRules();
+      return true;
+    });
+    return () => sub.remove();
+  }, [showRulesModal, isRoomPaused, isPausedByMe, room?.roomId]);
   const [copied, setCopied] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'leave' | 'close' | null>(null);
 
@@ -167,12 +231,13 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
   };
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.contentContainer}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-    >
+    <View style={styles.shellRoot}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.contentContainer}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
       {/* Compact Room Header */}
       <View style={[styles.headerBanner, { backgroundColor: config.color }]}>
         {/* Row 1: Identity & Room Meta */}
@@ -233,6 +298,13 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
               <View style={styles.roundOffPill}>
                 <Text style={styles.roundOffText}>🏁 Round Ended</Text>
               </View>
+            ) : isRoomPaused ? (
+              <View style={[styles.roundTimerChip, { backgroundColor: 'rgba(245,158,11,0.35)', borderColor: '#fbbf24', borderWidth: 1 }]}>
+                <Pause size={11} color="#fde68a" />
+                <Text style={[styles.roundTimerText, { color: '#fde68a' }]}>
+                  {timeLeft}s · Paused
+                </Text>
+              </View>
             ) : (
               <View style={[styles.roundTimerChip, isLowTime && styles.roundTimerChipLow]}>
                 <Clock size={11} color={isLowTime ? '#ffffff' : '#fbbf24'} />
@@ -242,17 +314,29 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
               </View>
             )}
 
-            {/* Right: Switch Game */}
-            <TouchableOpacity
-              style={styles.switchGameBtn}
-              onPress={() => setIsChangingGame(!isChangingGame)}
-              activeOpacity={0.75}
-            >
-              <ArrowRightLeft size={12} color="#ffffff" />
-              <Text style={styles.switchGameBtnText}>
-                {isChangingGame ? 'Resume' : 'Switch Game'}
-              </Text>
-            </TouchableOpacity>
+            {/* Right: Rules + Switch Game */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {activeRule && (
+                <TouchableOpacity
+                  style={styles.switchGameBtn}
+                  onPress={openRules}
+                  activeOpacity={0.75}
+                >
+                  <BookOpen size={12} color="#ffffff" />
+                  <Text style={styles.switchGameBtnText}>Rules</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                style={styles.switchGameBtn}
+                onPress={() => updateChangingGame(!isChangingGame)}
+                activeOpacity={0.75}
+              >
+                <ArrowRightLeft size={12} color="#ffffff" />
+                <Text style={styles.switchGameBtnText}>
+                  {isChangingGame ? 'Resume' : 'Switch Game'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         )}
       </View>
@@ -282,6 +366,78 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
           {/* Game Rooms */}
           {room.type === 'game' && (
             <View style={{ width: '100%' }}>
+              {/* Paused banner synced for both players */}
+              {isRoomPaused && !showRulesModal && (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    backgroundColor: 'rgba(245,158,11,0.18)',
+                    borderColor: '#f59e0b',
+                    borderWidth: 1,
+                    borderRadius: 12,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    marginBottom: 8,
+                  }}
+                >
+                  {isPausedByMe ? (
+                    <>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <Pause size={13} color="#fbbf24" />
+                        <Text style={{ color: '#fde68a', fontSize: 11, fontWeight: '700' }}>
+                          Game Paused — Timer stopped
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => emit('together:resume', { roomId: room.roomId })}
+                        style={{ backgroundColor: '#f59e0b', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 }}
+                      >
+                        <Text style={{ color: '#0f172a', fontSize: 11, fontWeight: '800' }}>Resume</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                      <Pause size={13} color="#fbbf24" />
+                      <Text style={{ color: '#fde68a', fontSize: 11, fontWeight: '700', flex: 1 }}>
+                        Partner {pausedBy ? getParticipantName(pausedBy) : partnerName} is reading rules...
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* Pre-game simple How to Play & Win card */}
+              {activeRule && !isGameStarted && !isChangingGame && (
+                <View
+                  style={{
+                    backgroundColor: theme.muted,
+                    borderColor: theme.border,
+                    borderWidth: 1,
+                    borderRadius: 12,
+                    padding: 12,
+                    marginBottom: 8,
+                    gap: 4,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <BookOpen size={13} color={theme.accent} />
+                    <Text style={{ color: theme.foreground, fontSize: 12, fontWeight: '800' }}>
+                      How to Play {activeRule.title}
+                    </Text>
+                  </View>
+                  {activeRule.howToPlay.map((step, i) => (
+                    <Text key={i} style={{ color: theme.mutedText, fontSize: 11 }}>
+                      • {step}
+                    </Text>
+                  ))}
+                  <Text style={{ color: '#34d399', fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                    🏆 Win: {activeRule.howToWin}
+                  </Text>
+                </View>
+              )}
+
               {!room.gameId || isChangingGame ? (
                 <View style={[styles.switchGameSection, { backgroundColor: theme.card, borderColor: theme.border }]}>
                   <View style={styles.switchGameHeader}>
@@ -291,7 +447,7 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
                     {room.gameId && (
                       <TouchableOpacity
                         style={styles.cancelSwitchBtn}
-                        onPress={() => setIsChangingGame(false)}
+                        onPress={() => updateChangingGame(false)}
                       >
                         <X size={14} color={theme.foreground} />
                       </TouchableOpacity>
@@ -307,7 +463,7 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
                     onSelectGame={(newGameId) => {
                       if (!newGameId) return;
                       switchGame(newGameId);
-                      setIsChangingGame(false);
+                      updateChangingGame(false);
                     }}
                   />
                 </View>
@@ -319,7 +475,7 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
                       currentUserId={userId || ''}
                       partnerName={partnerName}
                       onEmit={emit}
-                      onLeaveGame={() => setIsChangingGame(true)}
+                      onLeaveGame={() => updateChangingGame(true)}
                     />
                   )}
                   {room.gameId === 'rps' && (
@@ -328,7 +484,7 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
                       currentUserId={userId || ''}
                       partnerName={partnerName}
                       onEmit={emit}
-                      onLeaveGame={() => setIsChangingGame(true)}
+                      onLeaveGame={() => updateChangingGame(true)}
                     />
                   )}
                   {room.gameId === 'connect4' && (
@@ -337,7 +493,7 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
                       currentUserId={userId || ''}
                       partnerName={partnerName}
                       onEmit={emit}
-                      onLeaveGame={() => setIsChangingGame(true)}
+                      onLeaveGame={() => updateChangingGame(true)}
                     />
                   )}
                   {room.gameId === 'memory' && (
@@ -346,7 +502,7 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
                       currentUserId={userId || ''}
                       partnerName={partnerName}
                       onEmit={emit}
-                      onLeaveGame={() => setIsChangingGame(true)}
+                      onLeaveGame={() => updateChangingGame(true)}
                     />
                   )}
                   {room.gameId === 'drawing' && (
@@ -355,7 +511,7 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
                       currentUserId={userId || ''}
                       partnerName={partnerName}
                       onEmit={emit}
-                      onLeaveGame={() => setIsChangingGame(true)}
+                      onLeaveGame={() => updateChangingGame(true)}
                     />
                   )}
                   {room.gameId === 'quiz' && (
@@ -364,7 +520,7 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
                       currentUserId={userId || ''}
                       partnerName={partnerName}
                       onEmit={emit}
-                      onLeaveGame={() => setIsChangingGame(true)}
+                      onLeaveGame={() => updateChangingGame(true)}
                     />
                   )}
                   {room.gameId === 'catchpartner' && (
@@ -373,7 +529,16 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
                       currentUserId={userId || ''}
                       partnerName={partnerName}
                       onEmit={emit}
-                      onLeaveGame={() => setIsChangingGame(true)}
+                      onLeaveGame={() => updateChangingGame(true)}
+                    />
+                  )}
+                  {room.gameId === 'match_draw' && (
+                    <MobileMatchDrawBoard
+                      room={room}
+                      currentUserId={userId || ''}
+                      partnerName={partnerName}
+                      onEmit={emit}
+                      onLeaveGame={() => updateChangingGame(true)}
                     />
                   )}
                 </>
@@ -484,6 +649,127 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
         )}
       </View>
 
+      </ScrollView>
+
+      {/* Rules Overlay rendered directly above the room for reliable visibility across all mobile devices */}
+      {showRulesModal && activeRule ? (
+        <View
+          style={[
+            styles.rulesModalOverlay,
+            {
+              paddingTop: Math.max(insets.top, 20),
+              paddingBottom: Math.max(insets.bottom, 20),
+            },
+          ]}
+        >
+          <Pressable style={styles.rulesModalBackdrop} onPress={closeRules} />
+          <View
+            style={[
+              styles.rulesModalCard,
+              {
+                width: Math.min(screenWidth - 28, 390),
+                maxHeight: screenHeight * 0.78,
+                backgroundColor: theme.card,
+                borderColor: theme.accent,
+              },
+            ]}
+          >
+            <View style={styles.rulesModalHeader}>
+              <View style={styles.rulesModalTitleWrap}>
+                <View style={[styles.rulesModalIconBadge, { backgroundColor: `${theme.accent}22` }]}>
+                  <BookOpen size={16} color={theme.accent} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.rulesModalTitle, { color: theme.foreground }]} numberOfLines={1}>
+                    {activeRule.title} — Rules
+                  </Text>
+                  <Text style={[styles.rulesModalSubtitle, { color: theme.mutedText }]}>
+                    Quick guide to play & win
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                style={[styles.rulesModalCloseBtn, { backgroundColor: theme.muted }]}
+                onPress={closeRules}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                activeOpacity={0.75}
+              >
+                <X size={16} color={theme.foreground} />
+              </TouchableOpacity>
+            </View>
+
+            {isRoomPaused && (
+              <View style={styles.rulesPausedBadge}>
+                <Pause size={12} color="#fbbf24" />
+                <Text style={styles.rulesPausedText}>
+                  Game & timer are paused while reading.
+                </Text>
+              </View>
+            )}
+
+            <ScrollView
+              style={styles.rulesModalScroll}
+              contentContainerStyle={styles.rulesModalScrollContent}
+              showsVerticalScrollIndicator={false}
+              nestedScrollEnabled
+            >
+              <View style={styles.rulesList}>
+                {activeRule.howToPlay.map((step, i) => (
+                  <View
+                    key={i}
+                    style={[
+                      styles.rulesStepRow,
+                      { backgroundColor: theme.input, borderColor: theme.border },
+                    ]}
+                  >
+                    <View style={[styles.rulesStepNum, { backgroundColor: `${theme.primary}26` }]}>
+                      <Text style={[styles.rulesStepNumText, { color: theme.primary }]}>
+                        {i + 1}
+                      </Text>
+                    </View>
+                    <Text style={[styles.rulesStepText, { color: theme.foreground }]}>
+                      {step}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              <View style={styles.rulesWinBox}>
+                <Text style={styles.rulesWinLabel}>🏆 How to Win</Text>
+                <Text style={styles.rulesWinText}>{activeRule.howToWin}</Text>
+              </View>
+            </ScrollView>
+
+            <TouchableOpacity
+              onPress={closeRules}
+              activeOpacity={0.85}
+              style={[styles.rulesConfirmBtn, { backgroundColor: theme.primary }]}
+            >
+              <Text style={styles.rulesConfirmBtnText}>
+                {isRoomPaused && isPausedByMe ? 'Got It — Resume Game' : 'Got It'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Minimal overlay shown to the second user while partner is switching games */}
+      {isPartnerSwitching ? (
+        <View style={styles.rulesModalOverlay}>
+          <View style={styles.rulesModalBackdrop} />
+          <View
+            style={[
+              styles.switchingModalCard,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.switchingModalText, { color: theme.foreground }]}>
+              Switching game...
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
       {/* Themed Confirmation Modal */}
       <UIConfirmDialog
         visible={confirmAction !== null}
@@ -509,11 +795,16 @@ export const TogetherRoomShell: React.FC<TogetherRoomShellProps> = ({ onExit }) 
         partnerName={partnerName}
         onClose={dismissResultModal}
       />
-    </ScrollView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  shellRoot: {
+    flex: 1,
+    width: '100%',
+    position: 'relative',
+  },
   container: {
     flex: 1,
     width: '100%',
@@ -852,5 +1143,163 @@ const styles = StyleSheet.create({
     color: '#ef4444',
     fontSize: 12,
     fontWeight: '700',
+  },
+  rulesModalOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 9999,
+    elevation: 9999,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+  },
+  rulesModalBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(2, 6, 23, 0.78)',
+  },
+  rulesModalCard: {
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 18,
+    gap: 12,
+    zIndex: 10000,
+    elevation: 10000,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.45,
+    shadowRadius: 24,
+  },
+  rulesModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  rulesModalTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  rulesModalIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rulesModalTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  rulesModalSubtitle: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  rulesModalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rulesPausedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  rulesPausedText: {
+    color: '#fde68a',
+    fontSize: 11,
+    fontWeight: '700',
+    flex: 1,
+  },
+  rulesModalScroll: {
+    flexGrow: 0,
+  },
+  rulesModalScrollContent: {
+    gap: 10,
+    paddingVertical: 2,
+  },
+  rulesList: {
+    gap: 8,
+  },
+  rulesStepRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  rulesStepNum: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  rulesStepNumText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  rulesStepText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  rulesWinBox: {
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderColor: '#10b981',
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 4,
+  },
+  rulesWinLabel: {
+    color: '#34d399',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  rulesWinText: {
+    color: '#a7f3d0',
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  rulesConfirmBtn: {
+    paddingVertical: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rulesConfirmBtnText: {
+    color: '#ffffff',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  switchingModalCard: {
+    paddingHorizontal: 28,
+    paddingVertical: 20,
+    borderRadius: 18,
+    borderWidth: 1,
+    zIndex: 10000,
+    elevation: 10000,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+  },
+  switchingModalText: {
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
   },
 });

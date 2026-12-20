@@ -386,7 +386,7 @@ export default function TogetherTab() {
           </View>
         )}
 
-        {/* SECTION 2: GAMES */}
+        {/* SECTION 2: GAMES (includes Match & Draw card game) */}
         {activeSection === 'games' && (
           <MobileGameSelector
             selectedGameId={selectedGameId}
