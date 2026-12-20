@@ -9,7 +9,8 @@ export type TogetherGameId =
   | "memory"
   | "drawing"
   | "quiz"
-  | "catchpartner";
+  | "catchpartner"
+  | "match_draw";
 
 export interface CatchPartnerPlayer {
   x: number;

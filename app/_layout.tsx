@@ -8,12 +8,33 @@ import { AppLockModal } from '../src/components/AppLockModal';
 import ToastContainer from '../src/components/Toast';
 import TogetherInviteToast from '../src/components/TogetherInviteToast';
 import { ConfigProvider, useSystemConfig } from '../src/context/ConfigContext';
-import { View, Text, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Text, ActivityIndicator, StyleSheet, TouchableOpacity, Linking, Platform } from 'react-native';
+import { getAppVersion } from '../src/utils/clientTelemetry';
+
+function isVersionLower(current: string, minRequired: string): boolean {
+  const c = current.split('.').map((n) => parseInt(n, 10) || 0);
+  const m = minRequired.split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(c.length, m.length);
+  for (let i = 0; i < len; i++) {
+    const cv = c[i] ?? 0;
+    const mv = m[i] ?? 0;
+    if (cv < mv) return true;
+    if (cv > mv) return false;
+  }
+  return false;
+}
 
 function RootLayoutNav() {
   const { isAuthenticated, isLoading } = useAuth();
   const { mode, theme } = useTheme();
-  const { maintenance } = useSystemConfig();
+  const { maintenance, config, refreshConfig } = useSystemConfig();
+  const appVersion = getAppVersion();
+  const mobilePolicy = config?.mobile_app;
+  const requiresForceUpdate =
+    mobilePolicy?.forceUpdateEnabled === true &&
+    typeof mobilePolicy?.minSupportedVersion === 'string' &&
+    isVersionLower(appVersion, mobilePolicy.minSupportedVersion);
+  const storeUrl = Platform.OS === 'ios' ? mobilePolicy?.appStoreUrl : mobilePolicy?.playStoreUrl;
   const segments = useSegments();
   const router = useRouter();
 
@@ -42,6 +63,61 @@ function RootLayoutNav() {
     );
   }
 
+  if (maintenance.enabled) {
+    return (
+      <View style={[styles.loadingContainer, { backgroundColor: theme.background, padding: 24 }]}>
+        <StatusBar style="light" backgroundColor={theme.background} translucent />
+        <Text style={{ fontSize: 36, marginBottom: 12 }}>🛠️</Text>
+        <Text style={{ color: theme.foreground, fontSize: 20, fontWeight: '800', marginBottom: 8 }}>
+          Under Maintenance
+        </Text>
+        <Text style={{ color: theme.mutedText, fontSize: 14, textAlign: 'center', marginBottom: 20 }}>
+          {maintenance.message}
+        </Text>
+        <TouchableOpacity
+          onPress={() => refreshConfig()}
+          style={{
+            backgroundColor: theme.primary,
+            paddingVertical: 10,
+            paddingHorizontal: 22,
+            borderRadius: 12,
+          }}
+        >
+          <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Retry Connection</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  if (requiresForceUpdate) {
+    return (
+      <View style={[styles.loadingContainer, { backgroundColor: theme.background, padding: 24 }]}>
+        <StatusBar style="light" backgroundColor={theme.background} translucent />
+        <Text style={{ fontSize: 36, marginBottom: 12 }}>⬆️</Text>
+        <Text style={{ color: theme.foreground, fontSize: 20, fontWeight: '800', marginBottom: 8 }}>
+          Update Required
+        </Text>
+        <Text style={{ color: theme.mutedText, fontSize: 14, textAlign: 'center', marginBottom: 20 }}>
+          Your version (v{appVersion}) is no longer supported. Please update to v
+          {mobilePolicy?.minSupportedVersion} or newer to continue using Chugli.
+        </Text>
+        {storeUrl ? (
+          <TouchableOpacity
+            onPress={() => Linking.openURL(storeUrl).catch(() => {})}
+            style={{
+              backgroundColor: theme.primary,
+              paddingVertical: 10,
+              paddingHorizontal: 22,
+              borderRadius: 12,
+            }}
+          >
+            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Update Now</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    );
+  }
+
   return (
     <>
       <StatusBar
@@ -49,30 +125,6 @@ function RootLayoutNav() {
         backgroundColor={theme.background}
         translucent
       />
-      {maintenance.enabled && (
-        <View
-          style={{
-            backgroundColor: '#e11d48',
-            paddingTop: 44,
-            paddingBottom: 8,
-            paddingHorizontal: 16,
-            zIndex: 9999,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Text
-            style={{
-              color: '#ffffff',
-              fontSize: 12,
-              fontWeight: '700',
-              textAlign: 'center',
-            }}
-          >
-            ⚠️ {maintenance.message}
-          </Text>
-        </View>
-      )}
       <Stack
         screenOptions={{
           headerShown: false,

@@ -999,6 +999,34 @@ export default function ChatDetailScreen() {
           />
         )}
 
+        {/* Typing Indicator Pill (matches web frontend) */}
+        {isTyping ? (
+          <View
+            style={{
+              alignSelf: 'flex-start',
+              marginLeft: 12,
+              marginBottom: 6,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 999,
+              backgroundColor: theme.card,
+              borderWidth: 1,
+              borderColor: theme.border,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                fontStyle: 'italic',
+                fontWeight: '600',
+                color: theme.accent,
+              }}
+            >
+              {selectedFriend?.name || selectedFriend?.username || 'Friend'} is Typing...
+            </Text>
+          </View>
+        ) : null}
+
         {/* Attached Media Previews Bar */}
         {attachedMedia.length > 0 ? (
           <View style={[styles.attachedPreviewBar, { backgroundColor: theme.card, borderColor: theme.border }]}>

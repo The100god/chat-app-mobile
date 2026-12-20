@@ -20,6 +20,7 @@ import { useTheme } from '../../../src/context/ThemeContext';
 import { useSystemConfig } from '../../../src/context/ConfigContext';
 import {
   selectedGroupAtom,
+  userAtom,
   userIdAtom,
   friendsAtom,
   Friend,
@@ -94,6 +95,7 @@ export default function GroupChatScreen() {
   const { isFeatureEnabled } = useSystemConfig();
   const [selectedGroup, setSelectedGroup] = useAtom(selectedGroupAtom);
   const [currentUserId] = useAtom(userIdAtom);
+  const [currentUser] = useAtom(userAtom);
   const [friends] = useAtom<Friend[]>(friendsAtom);
 
   const [messages, setMessages] = useState<Message[]>([]);
@@ -117,6 +119,9 @@ export default function GroupChatScreen() {
   const [isRecording, setIsRecording] = useState(false);
   const [recordDuration, setRecordDuration] = useState(0);
   const recordIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
+  const isTypingRef = useRef(false);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
@@ -283,6 +288,28 @@ export default function GroupChatScreen() {
       setMessages((prev) => prev.filter((m) => m._id !== messageId));
     };
 
+    const handleGroupTyping = (data: { groupId?: string; userId?: string; senderName?: string | null }) => {
+      if (!data?.groupId || data.groupId !== groupId || !data.userId || data.userId === currentUserId) return;
+      const member = (selectedGroup?.groupMember || []).find((m: any) =>
+        typeof m === 'object' ? m._id === data.userId : m === data.userId
+      );
+      const displayName =
+        data.senderName ||
+        (typeof member === 'object' ? member.name || member.username : null) ||
+        'Someone';
+      setTypingUsers((prev) => ({ ...prev, [data.userId!]: displayName }));
+    };
+
+    const handleGroupStopTyping = (data: { groupId?: string; userId?: string }) => {
+      if (!data?.groupId || data.groupId !== groupId || !data.userId) return;
+      setTypingUsers((prev) => {
+        if (!prev[data.userId!]) return prev;
+        const next = { ...prev };
+        delete next[data.userId!];
+        return next;
+      });
+    };
+
     socket.on('newGroupMessage', handleNewGroupMessage);
     socket.on('groupSeenUpdate', handleGroupSeenUpdate);
     socket.on('groupUpdated', handleGroupUpdated);
@@ -290,6 +317,8 @@ export default function GroupChatScreen() {
     socket.on('removedFromGroup', handleRemovedFromGroup);
     socket.on('groupMessageDeleted', handleGroupMessageDeleted);
     socket.on('messageDeleted', handleGroupMessageDeleted);
+    socket.on('groupTyping', handleGroupTyping);
+    socket.on('groupStopTyping', handleGroupStopTyping);
 
     return () => {
       socket.off('connect', handleConnect);
@@ -300,6 +329,8 @@ export default function GroupChatScreen() {
       socket.off('removedFromGroup', handleRemovedFromGroup);
       socket.off('groupMessageDeleted', handleGroupMessageDeleted);
       socket.off('messageDeleted', handleGroupMessageDeleted);
+      socket.off('groupTyping', handleGroupTyping);
+      socket.off('groupStopTyping', handleGroupStopTyping);
     };
   }, [groupId, currentUserId, setSelectedGroup, router, fetchGroupMessages, fetchGroupDetails]);
 
@@ -990,6 +1021,35 @@ export default function GroupChatScreen() {
           />
         )}
 
+        {/* Group Typing Indicator Pill (matches web frontend) */}
+        {Object.keys(typingUsers).length > 0 ? (
+          <View
+            style={{
+              alignSelf: 'flex-start',
+              marginLeft: 12,
+              marginBottom: 6,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 999,
+              backgroundColor: theme.card,
+              borderWidth: 1,
+              borderColor: theme.border,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                fontStyle: 'italic',
+                fontWeight: '600',
+                color: theme.accent,
+              }}
+            >
+              {Object.values(typingUsers).join(', ')}{' '}
+              {Object.keys(typingUsers).length === 1 ? 'is' : 'are'} Chugli...
+            </Text>
+          </View>
+        ) : null}
+
         {/* Attached Media Preview Bar */}
         {attachedMedia.length > 0 ? (
           <View style={[styles.attachedPreviewBar, { backgroundColor: theme.card, borderColor: theme.border }]}>
@@ -1140,7 +1200,26 @@ export default function GroupChatScreen() {
                   placeholder="Type a group message..."
                   placeholderTextColor={theme.mutedText}
                   value={text}
-                  onChangeText={setText}
+                  onChangeText={(val) => {
+                    setText(val);
+                    const socket = getSocket();
+                    if (socket && groupId && currentUserId && !isTypingRef.current) {
+                      isTypingRef.current = true;
+                      socket.emit('groupTyping', {
+                        groupId,
+                        userId: currentUserId,
+                        senderName: currentUser?.name || currentUser?.username || 'Someone',
+                      });
+                    }
+                    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+                    typingTimeoutRef.current = setTimeout(() => {
+                      const s = getSocket();
+                      if (s && groupId && currentUserId) {
+                        s.emit('groupStopTyping', { groupId, userId: currentUserId });
+                      }
+                      isTypingRef.current = false;
+                    }, 1500);
+                  }}
                   onFocus={() => setIsEmojiPickerOpen(false)}
                   multiline
                 />

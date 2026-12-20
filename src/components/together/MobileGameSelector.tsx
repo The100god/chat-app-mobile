@@ -136,6 +136,19 @@ export const GAMES_REGISTRY: TogetherGameDefinition[] = [
     status: 'active',
     category: 'arcade',
   },
+  {
+    id: 'match_draw',
+    title: 'Match & Draw',
+    subtitle: 'Real-Time Card Duel',
+    description: 'Play a card matching the active rank or suit, or draw from the deck!',
+    icon: '🃏',
+    iconAsset: require('../../../assets/game-icons/match_draw.png'),
+    badgeGradient: ['#10b981', '#0d9488'],
+    minPlayers: 2,
+    maxPlayers: 2,
+    status: 'active',
+    category: 'arcade',
+  },
 ];
 
 interface MobileGameSelectorProps {
@@ -162,7 +175,8 @@ export const MobileGameSelector: React.FC<MobileGameSelectorProps> = ({
   onSelectPartner,
 }) => {
   const { theme, mode } = useTheme();
-  const { isGameEnabled } = useSystemConfig();
+  const { isGameEnabled, isFeatureEnabled } = useSystemConfig();
+  const pointLocksEnabled = isFeatureEnabled('feature_game_point_locks');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [showStatsDashboard, setShowStatsDashboard] = useState<boolean>(false);
   const [partnerSearch, setPartnerSearch] = useState<string>('');
@@ -350,7 +364,7 @@ export const MobileGameSelector: React.FC<MobileGameSelectorProps> = ({
                 </Text>
                 <Text style={[styles.progressionSep, { color: theme.mutedText }]}>•</Text>
                 <Text style={[styles.progressionUnlocked, mode === 'light' && { color: '#4f46e5' }]}>
-                  {gamificationState.summary.unlockedGamesCount} / 7 Games Unlocked
+                  {gamificationState.summary.unlockedGamesCount} / {gamificationState.games?.length || 0} Games Unlocked
                 </Text>
               </View>
             </View>
@@ -358,7 +372,9 @@ export const MobileGameSelector: React.FC<MobileGameSelectorProps> = ({
 
           {/* Next Goal / Progress Bar */}
           {(() => {
-            const nextLocked = gamificationState.games?.find((g) => !g.isUnlocked);
+            const nextLocked = pointLocksEnabled
+              ? gamificationState.games?.find((g) => !g.isUnlocked)
+              : undefined;
             if (!nextLocked) {
               return (
                 <View style={[styles.goalSectionAllUnlocked, { borderTopColor: theme.border }]}>
@@ -688,7 +704,7 @@ export const MobileGameSelector: React.FC<MobileGameSelectorProps> = ({
           const isSelected = selectedGameId === game.id;
           const stats = getStatsForGame(game.id);
           const progress = gamificationState?.games.find((g) => g.gameId === game.id);
-          const isUnlocked = progress ? progress.isUnlocked : true;
+          const isUnlocked = pointLocksEnabled ? (progress ? progress.isUnlocked : true) : true;
           const currentLevel = progress ? progress.currentLevel : 1;
 
           return (

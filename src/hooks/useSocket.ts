@@ -2,7 +2,9 @@ import { default as io, Socket } from 'socket.io-client';
 import { DefaultEventsMap } from '@socket.io/component-emitter';
 import { getDefaultStore } from 'jotai';
 import { getApiUrl } from '../utils/apiUrl';
-import { onlineUsersAtom } from '../states/States';
+import { onlineUsersAtom, userAtom, userIdAtom, User } from '../states/States';
+import { removeToken } from '../utils/authStorage';
+import { getAppVersion } from '../utils/clientTelemetry';
 
 const store = getDefaultStore();
 
@@ -20,11 +22,22 @@ export const connectSocket = (
     socket = io(getApiUrl(), {
       auth: { userId },
       query: { userId },
+      extraHeaders: {
+        'x-client-platform': 'mobile',
+        'x-app-version': getAppVersion(),
+      },
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
       transports: ['websocket'],
+    });
+
+    socket.on('auth:force_logout', async () => {
+      await removeToken();
+      store.set(userAtom, {} as User);
+      store.set(userIdAtom, null);
+      disconnectSocket();
     });
 
     socket.on('connect', () => {

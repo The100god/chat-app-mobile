@@ -17,6 +17,7 @@ export function useRoundTimer(room?: TogetherRoom | null): {
     room?.gameId === 'rps' ? 'rps' :
     room?.gameId === 'catchpartner' ? 'catchPartner' :
     room?.gameId === 'quiz' ? 'quiz' :
+    room?.gameId === 'match_draw' ? 'matchDraw' :
     room?.gameId === 'drawing' ? 'drawing' : null;
 
   const sub = gameKey ? (room?.state as any)?.[gameKey] : null;
@@ -34,6 +35,7 @@ export function useRoundTimer(room?: TogetherRoom | null): {
     sub?.roundResult
   );
 
+  const isPaused = Boolean((room?.state as any)?.isPaused);
   const isWaitingOrSetup = Boolean(
     sub?.status === 'waiting' || sub?.status === 'setup'
   );
@@ -49,17 +51,27 @@ export function useRoundTimer(room?: TogetherRoom | null): {
       return;
     }
 
-    if (room.gameId === 'catchpartner' && typeof sub?.timer === 'number') {
-      setTimeLeft(sub.timer);
-      return;
-    }
-
     const startTs =
       sub?.turnStartedAt ||
       sub?.roundStartedAt ||
       (room.state as any)?.turnStartedAt ||
       (room as any)?.createdAt ||
       Date.now();
+
+    // Freeze timer completely at the exact paused second while viewing rules
+    if (isPaused) {
+      const pausedAt = (room.state as any)?.pausedAt;
+      if (pausedAt && typeof startTs === 'number') {
+        const elapsedAtPause = Math.floor((pausedAt - startTs) / 1000);
+        setTimeLeft(Math.max(0, totalTimeSec - Math.max(0, elapsedAtPause)));
+      }
+      return;
+    }
+
+    if (room.gameId === 'catchpartner' && typeof sub?.timer === 'number') {
+      setTimeLeft(sub.timer);
+      return;
+    }
 
     // If round has ended, freeze/stop the timer and do not start interval
     if (isRoundOff) {
@@ -87,8 +99,10 @@ export function useRoundTimer(room?: TogetherRoom | null): {
     totalTimeSec,
     isRoundOff,
     isWaitingOrSetup,
+    isPaused,
     sub?.status,
     sub?.winner,
+    sub?.winnerUserId,
     sub?.isDraw,
     sub?.roundResult,
     sub?.roundEndedAt,
@@ -96,6 +110,8 @@ export function useRoundTimer(room?: TogetherRoom | null): {
     sub?.turnStartedAt,
     sub?.roundStartedAt,
     sub?.currentTurn,
+    sub?.currentTurnUserId,
+    sub?.turnNumber,
     sub?.round,
     sub?.timer,
     sub?.currentQuestionIndex,

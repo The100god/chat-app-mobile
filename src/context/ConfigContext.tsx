@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
 import { getApiUrl } from '../utils/apiUrl';
 import { getSocket } from '../hooks/useSocket';
+import { getClientTelemetryHeaders } from '../utils/clientTelemetry';
 
 export interface FeatureFlag {
   name: string;
@@ -44,6 +45,8 @@ export interface MobileAppConfig {
   minSupportedVersion?: string;
   latestVersion?: string;
   forceUpdateEnabled?: boolean;
+  playStoreUrl?: string;
+  appStoreUrl?: string;
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
   appLockPolicy?: {
@@ -51,6 +54,10 @@ export interface MobileAppConfig {
     minPinLength?: number;
     allowedTimeouts?: string[];
     allowBiometrics?: boolean;
+  };
+  pushSettings?: {
+    enabled?: boolean;
+    provider?: string;
   };
 }
 
@@ -90,8 +97,9 @@ export const ConfigProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const fetchConfig = async () => {
     try {
       const baseUrl = getApiUrl();
+      const telemetry = await getClientTelemetryHeaders();
       const res = await fetch(`${baseUrl}/api/config/public`, {
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json', ...telemetry },
       });
       if (res.ok) {
         const json = await res.json();
@@ -109,49 +117,60 @@ export const ConfigProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     fetchConfig();
 
-    // Attach realtime socket listeners
+    let attachedSocket: ReturnType<typeof getSocket> = null;
+
+    const onAdminConfigUpdated = (payload: { category: string; data: any }) => {
+      setConfig((prev) => ({ ...(prev || {}), [payload.category]: payload.data }));
+    };
+    const onFeaturesUpdated = (featuresData: any) => {
+      setConfig((prev) => ({ ...(prev || {}), features: featuresData }));
+    };
+    const onThemeUpdated = (themeData: any) => {
+      setConfig((prev) => ({ ...(prev || {}), themes: themeData }));
+    };
+    const onAnimatedBgUpdated = (bgData: any) => {
+      setConfig((prev) => ({ ...(prev || {}), animated_bg: bgData }));
+    };
+    const onMobileAppUpdated = (appData: any) => {
+      setConfig((prev) => ({ ...(prev || {}), mobile_app: appData }));
+    };
+    const onTogetherGamesUpdated = (gamesData: any) => {
+      setConfig((prev) => ({ ...(prev || {}), together_games: gamesData }));
+    };
+    const onCoupleActivitiesUpdated = (actData: any) => {
+      setConfig((prev) => ({ ...(prev || {}), couple_activities: actData }));
+    };
+
+    const detach = (sock: ReturnType<typeof getSocket>) => {
+      if (!sock) return;
+      sock.off('admin:config_updated', onAdminConfigUpdated);
+      sock.off('features:updated', onFeaturesUpdated);
+      sock.off('theme:updated', onThemeUpdated);
+      sock.off('animated_bg:updated', onAnimatedBgUpdated);
+      sock.off('mobile_app:updated', onMobileAppUpdated);
+      sock.off('together_games:updated', onTogetherGamesUpdated);
+      sock.off('couple_activities:updated', onCoupleActivitiesUpdated);
+    };
+
     const checkSocketInterval = setInterval(() => {
       const socket = getSocket();
-      if (socket) {
-        clearInterval(checkSocketInterval);
-
-        socket.on('admin:config_updated', (payload: { category: string; data: any }) => {
-          setConfig((prev) => {
-            if (!prev) return prev;
-            return {
-              ...prev,
-              [payload.category]: payload.data,
-            };
-          });
-        });
-
-        socket.on('features:updated', (featuresData: any) => {
-          setConfig((prev) => (prev ? { ...prev, features: featuresData } : prev));
-        });
-
-        socket.on('theme:updated', (themeData: any) => {
-          setConfig((prev) => (prev ? { ...prev, themes: themeData } : prev));
-        });
-
-        socket.on('animated_bg:updated', (bgData: any) => {
-          setConfig((prev) => (prev ? { ...prev, animated_bg: bgData } : prev));
-        });
-
-        socket.on('mobile_app:updated', (appData: any) => {
-          setConfig((prev) => (prev ? { ...prev, mobile_app: appData } : prev));
-        });
-
-        socket.on('together_games:updated', (gamesData: any) => {
-          setConfig((prev) => (prev ? { ...prev, together_games: gamesData } : prev));
-        });
-
-        socket.on('couple_activities:updated', (actData: any) => {
-          setConfig((prev) => (prev ? { ...prev, couple_activities: actData } : prev));
-        });
+      if (socket && socket !== attachedSocket) {
+        detach(attachedSocket);
+        attachedSocket = socket;
+        socket.on('admin:config_updated', onAdminConfigUpdated);
+        socket.on('features:updated', onFeaturesUpdated);
+        socket.on('theme:updated', onThemeUpdated);
+        socket.on('animated_bg:updated', onAnimatedBgUpdated);
+        socket.on('mobile_app:updated', onMobileAppUpdated);
+        socket.on('together_games:updated', onTogetherGamesUpdated);
+        socket.on('couple_activities:updated', onCoupleActivitiesUpdated);
       }
     }, 1500);
 
-    return () => clearInterval(checkSocketInterval);
+    return () => {
+      clearInterval(checkSocketInterval);
+      detach(attachedSocket);
+    };
   }, []);
 
   const isFeatureEnabled = (key: string): boolean => {
